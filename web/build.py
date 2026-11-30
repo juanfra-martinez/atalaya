@@ -31,9 +31,10 @@ FONTS = ("https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@60
          "&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap")
 
 TEMPLATE = """<!DOCTYPE html>
-<html lang="es">
+<html lang="es" data-theme="dark">
 <head>
 <meta charset="utf-8">
+<script>/* Oscuro por defecto; el tema elegido se aplica antes de pintar para que no haya destello. */try{{var t=JSON.parse(localStorage.getItem("atalaya:theme"));if(t==="light"||t==="dark")document.documentElement.dataset.theme=t}}catch(e){{}}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Atalaya</title>
 <meta name="description" content="Atalaya: inactivos, mapa, eventos y alertas para Travian Legends.">
