@@ -10,6 +10,16 @@
 
   A.hasData = (s) => !!s && !!s.day;
 
+  /* Qué mundo se abre: el último que se eligió en este navegador; si no hay, uno donde el jugador tiene su aldea (las
+     aldeas se sincronizan con la cuenta, así que vale en un dispositivo nuevo); si no, el que fija la web publicada
+     (ATALAYA_DEFAULT_SERVER, variable del repositorio); y si no, el que tiene más jugadores. Solo mundos con datos. */
+  A.startWorld = (servers, last, homes, preferred) => {
+    const ready = servers.filter(A.hasData);
+    const pick = (id) => ready.find((s) => s.id === id)?.id;
+    const best = (list) => list.slice().sort((a, b) => (b.status === "active") - (a.status === "active") || b.players - a.players)[0]?.id;
+    return pick(last) || best(ready.filter((s) => homes?.[s.id])) || pick(preferred) || best(ready);
+  };
+
   /* Métricas derivadas de un mundo. Se cachean por objeto: la lista se sustituye entera al refrescar. */
   const cache = new WeakMap();
   A.worldStats = (s) => {

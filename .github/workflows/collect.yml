@@ -118,6 +118,7 @@ jobs:
           ATALAYA_AUTH_PROVIDERS: ${{ vars.ATALAYA_AUTH_PROVIDERS }}
           ATALAYA_SUPABASE_REGION: ${{ vars.ATALAYA_SUPABASE_REGION }}
           ATALAYA_PRIVACY_CONTACT: ${{ vars.ATALAYA_PRIVACY_CONTACT }}
+          ATALAYA_DEFAULT_SERVER: ${{ vars.ATALAYA_DEFAULT_SERVER }}   # mundo que se abre la primera vez
         run: |
           (cd backend && python -m atalaya.cli export-static ../_site/data)
           python web/build.py --static data --out _site/index.html
