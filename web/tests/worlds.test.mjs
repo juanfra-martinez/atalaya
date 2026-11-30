@@ -112,3 +112,15 @@ test("el CSV entrecomilla textos y neutraliza fórmulas", () => {
   assert.ok(csv[0].startsWith("id,name,region,speed"));
   assert.ok(csv[1].startsWith(`"'=HYPERLINK(""x"")"`));
 });
+
+test("mundo al abrir: el último elegido, luego el de tu aldea, luego el de la web y si no el más poblado", () => {
+  const servers = [world("ts6", 10952), world("ts7", 9559), world("ts9", 300), world("viejo", 20000, { status: "ended" }), world("sin-datos", 50000, { day: null })];
+  assert.equal(A.startWorld(servers, null, {}, null), "ts6", "sin nada: el activo con más jugadores (no uno terminado)");
+  assert.equal(A.startWorld(servers, null, {}, "ts7"), "ts7", "el que fija la web");
+  assert.equal(A.startWorld(servers, null, {}, "sin-datos"), "ts6", "el de la web sin datos no vale");
+  assert.equal(A.startWorld(servers, null, { ts9: { x: 1, y: 2 } }, "ts7"), "ts9", "tu aldea gana al de la web");
+  assert.equal(A.startWorld(servers, null, { viejo: {}, ts9: {} }, null), "ts9", "entre tus aldeas, mejor un mundo activo");
+  assert.equal(A.startWorld(servers, "ts6", { ts9: {} }, "ts7"), "ts6", "lo último que elegiste en este navegador manda");
+  assert.equal(A.startWorld(servers, "borrado", {}, "ts7"), "ts7", "un último mundo que ya no existe se ignora");
+  assert.equal(A.startWorld([], null, {}, "ts7"), undefined);
+});

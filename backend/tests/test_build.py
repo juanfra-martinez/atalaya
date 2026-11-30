@@ -53,3 +53,13 @@ def test_la_configuracion_va_en_el_html_y_no_en_la_demo(tmp_path):
     demo = tmp_path / "demo.json"
     demo.write_text("{}", encoding="utf-8")
     assert "window.ATALAYA_SUPABASE={" not in build.build(demo, tmp_path / "demo.html", None, cfg).read_text(encoding="utf-8")
+
+
+def test_mundo_por_defecto(tmp_path):
+    assert build.default_server(None) is None
+    assert build.default_server(" TS7.x1.International.travian.com ") == "ts7.x1.international.travian.com"
+    with pytest.raises(SystemExit):
+        build.default_server("ts7</script>")
+    html = build.build(None, tmp_path / "site.html", "data", None, "ts7.x1.international.travian.com").read_text(encoding="utf-8")
+    assert 'window.ATALAYA_DEFAULT_SERVER="ts7.x1.international.travian.com"' in html
+    assert "window.ATALAYA_DEFAULT_SERVER=" not in build.build(None, tmp_path / "plain.html", "data").read_text(encoding="utf-8")

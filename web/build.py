@@ -9,6 +9,9 @@
 Cuentas opcionales (Supabase): si hay URL y clave pública del proyecto, la web ofrece iniciar sesión y sincronizar.
 Se leen de las opciones o de las variables de entorno ATALAYA_SUPABASE_URL, ATALAYA_SUPABASE_ANON_KEY,
 ATALAYA_AUTH_PROVIDERS ("discord"), ATALAYA_SUPABASE_REGION y ATALAYA_PRIVACY_CONTACT. Sin ellas no cambia nada.
+
+Mundo que se abre la primera vez (--default-server o ATALAYA_DEFAULT_SERVER, p. ej. ts7.x1.international.travian.com).
+Si no se indica o no tiene datos, se abre el que tiene más jugadores. Lo que elige cada jugador se recuerda igualmente.
 """
 from __future__ import annotations
 
@@ -85,7 +88,18 @@ def supabase_config(url: str | None, key: str | None, providers: str | None = No
     return cfg
 
 
-def build(demo: Path | None, out: Path, static: str | None = None, accounts: dict | None = None) -> Path:
+def default_server(sid: str | None) -> str | None:
+    """Mundo por defecto de la web publicada: el nombre de un servidor de Travian, o None."""
+    sid = (sid or "").strip().lower()
+    if not sid:
+        return None
+    if not re.fullmatch(r"[a-z0-9-]+(\.[a-z0-9-]+)+", sid):
+        raise SystemExit(f"Mundo por defecto: no parece un servidor de Travian: {sid!r}")
+    return sid
+
+
+def build(demo: Path | None, out: Path, static: str | None = None, accounts: dict | None = None,
+          default: str | None = None) -> Path:
     css = (SRC / "styles.css").read_text(encoding="utf-8")
     js = "\n;\n".join((SRC / f).read_text(encoding="utf-8") for f in ORDER)
     data = ""
@@ -98,6 +112,8 @@ def build(demo: Path | None, out: Path, static: str | None = None, accounts: dic
     if accounts and not demo:
         cfg = json.dumps(accounts, ensure_ascii=False).replace("</", "<\\/")
         data += f"\n<script>window.ATALAYA_SUPABASE={cfg};</script>"
+    if default and not demo:
+        data += f"\n<script>window.ATALAYA_DEFAULT_SERVER={json.dumps(default)};</script>"
     html = TEMPLATE.format(fonts=FONTS, css=css, js=js, data=data)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")
@@ -116,6 +132,8 @@ if __name__ == "__main__":
     ap.add_argument("--auth-providers", default=env("ATALAYA_AUTH_PROVIDERS"), help='además del correo: "discord"')
     ap.add_argument("--supabase-region", default=env("ATALAYA_SUPABASE_REGION"), help="para la política de privacidad")
     ap.add_argument("--privacy-contact", default=env("ATALAYA_PRIVACY_CONTACT"), help="correo o URL de contacto")
+    ap.add_argument("--default-server", default=env("ATALAYA_DEFAULT_SERVER"), help="mundo que se abre la primera vez")
     a = ap.parse_args()
     accounts = supabase_config(a.supabase_url, a.supabase_key, a.auth_providers, a.supabase_region, a.privacy_contact)
-    build(a.demo, a.out or ROOT / "dist" / ("demo.html" if a.demo else "index.html"), a.static, accounts)
+    build(a.demo, a.out or ROOT / "dist" / ("demo.html" if a.demo else "index.html"), a.static, accounts,
+          default_server(a.default_server))

@@ -51,6 +51,7 @@ Limitaciones frente al servidor:
 - Los datos se actualizan como mucho cada hora (los mundos regeneran `map.sql` una vez al día). El cron de GitHub puede retrasarse unos minutos.
 - No hay API: los **avisos de Discord** no se crean desde la web. Se configuran en el secreto `ATALAYA_ALERT_RULES` del repositorio (*Settings → Secrets and variables → Actions*), con una lista JSON de `{server_id, kind, params, webhook_url, label}`. La página *Vigilancia* tiene un botón para copiar en ese formato las alertas creadas en tu navegador. En la base publicada solo queda una huella del webhook, nunca la URL.
 - Los mundos de `ATALAYA_EXTRA_SERVERS` y `ATALAYA_IGNORE_SERVERS` se definen como *variables* del repositorio.
+- El mundo que se abre la primera vez se fija con la variable `ATALAYA_DEFAULT_SERVER` (por ejemplo `ts7.x1.international.travian.com`). Sin ella se abre el que tiene más jugadores. Después, cada navegador recuerda el último mundo elegido, y si el jugador tiene marcada su aldea en un mundo se abre ese (también en otro dispositivo con la misma cuenta).
 - El repositorio tiene que ser público para tener GitHub Pages y minutos de Actions ilimitados con el plan gratuito. La base de la release es pública, igual que los `map.sql` de los que sale.
 
 Lo que el usuario guarda (aldea, vigilados, listas de vacas, terreno, operaciones) vive en su navegador, igual que con el servidor, salvo que inicie sesión (siguiente apartado).

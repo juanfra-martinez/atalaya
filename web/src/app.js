@@ -213,8 +213,7 @@
     }
     A.shell();
     /* Solo se abre un mundo que ya tenga datos; si aún no hay ninguno se muestra la lista de mundos. */
-    const ready = A.state.servers.filter(A.hasData);
-    const sid = ready.find((s) => s.id === A.state.sid)?.id || ready.slice().sort((a, b) => b.players - a.players)[0]?.id;
+    const sid = A.startWorld(A.state.servers, A.state.sid, A.state.homes, window.ATALAYA_DEFAULT_SERVER);
     if (location.hash === "#servers" || location.hash === "#privacy") {
       /* La lista de mundos no necesita un mundo cargado: se muestra ya y el mundo se carga detrás. */
       A.route();
