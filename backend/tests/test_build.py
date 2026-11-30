@@ -63,3 +63,10 @@ def test_mundo_por_defecto(tmp_path):
     html = build.build(None, tmp_path / "site.html", "data", None, "ts7.x1.international.travian.com").read_text(encoding="utf-8")
     assert 'window.ATALAYA_DEFAULT_SERVER="ts7.x1.international.travian.com"' in html
     assert "window.ATALAYA_DEFAULT_SERVER=" not in build.build(None, tmp_path / "plain.html", "data").read_text(encoding="utf-8")
+
+
+def test_tema_oscuro_por_defecto(tmp_path):
+    html = build.build(None, tmp_path / "site.html", "data").read_text(encoding="utf-8")
+    assert '<html lang="es" data-theme="dark">' in html
+    head = html.split("</head>")[0]
+    assert 'localStorage.getItem("atalaya:theme")' in head, "el tema elegido se aplica antes de pintar"
