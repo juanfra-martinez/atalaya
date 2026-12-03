@@ -263,6 +263,67 @@ test("opsRowNew continúa un tren y opsText ordena por hora de salida", () => {
   assert.match(txt[2], /Fake · Equites Imperatoris · llega T0$/);
 });
 
+test("defUnits elige las unidades defensivas de cada tribu, de la más rápida a la más lenta", () => {
+  assert.deepEqual(A.defUnits(2), [4, 1]); // paladín, lancero
+  assert.deepEqual(A.defUnits(3).slice(0, 1).concat(A.defUnits(3).slice(-1)), [4, 0]); // druida … falange
+  assert.deepEqual(A.defUnits(1), [0, 1]); // legionario, pretoriano (los Equites Legati son exploradores)
+  assert.deepEqual(A.defUnits(7), [0]);
+  assert.deepEqual(A.defUnits(5), []);
+  for (const tid of A.PLAYABLE) assert.ok(A.defUnits(tid).length, "tribu " + tid);
+});
+
+test("opsDefence cuenta quién puede reforzar el objetivo antes de la primera oleada real", () => {
+  // Objetivo (0|0) de p2 en la alianza 7. Oleada lenta desde (100|0): catapulta romana, 100 casillas a 3/h = 33,3 h.
+  const w = world([V(1, 100, 0, 1, "Atacante", 300), V(2, 0, 0, 2, "Objetivo", 500), V(3, 10, 0, 2, "Otra del dueño", 200),
+    V(4, 0, 30, 3, "Aliado cerca", 400), V(5, 0, 200, 6, "Confederado lejos", 400), V(6, 20, 0, 4, "Otra alianza", 400), V(7, 40, 0, 5, "Sin alianza", 300)]);
+  for (const [uid, aid] of [[2, 7], [3, 7], [4, 8], [6, 9]]) w.pById.get(uid).aid = aid;
+  for (const vid of [4, 5]) w.vById.get(vid).tid = 2; // germanos: paladín 10/h, lancero 7/h
+  const land = Date.UTC(2026, 11, 5, 20);
+  const op = { land, speed: 1, rows: [
+    { from: "100|0", to: "0|0", tid: 1, unit: 7, ts: 0, kind: "fake", offset: -3, who: "" },
+    { from: "100|0", to: "0|0", tid: 1, unit: 6, ts: 0, kind: "real", offset: 0, who: "" },
+  ] };
+  const plan = A.planOps(op, w);
+  // Lo ve cuando sale el fake de catapulta y la primera real llega 3 s después que el fake.
+  const lead = (land - plan[0].send) / 1000;
+  let [g] = A.opsDefence(op, plan, w, { react: 30 });
+  assert.equal(g.onlyFake, false);
+  assert.equal(g.lead, lead);
+  assert.equal(g.window, lead - 1800);
+  assert.deepEqual(g.players.map((e) => e.p.uid), [2, 3]); // el dueño desde (10|0) y su compañero de alianza desde (0|30)
+  assert.equal(g.players[0].owner, true);
+  assert.equal(g.players[1].fast, A.travel(30, 10));
+  assert.equal(g.players[1].full, 1); // el lancero también llega
+  assert.equal(g.villages, 2);
+  // La alianza 9 (confederada) entra solo si se indica; su aldea a 200 casillas tarda 20 h con paladín y llega.
+  [g] = A.opsDefence(op, plan, w, { react: 30, aids: new Set([9]) });
+  assert.ok(g.players.some((e) => e.p.uid === 6));
+  // Con una sola oleada de carneros (25 h) y 6 h de reacción quedan 19 h: el confederado lejano ya no llega.
+  const op2 = { ...op, rows: [op.rows[1]] };
+  [g] = A.opsDefence(op2, A.planOps(op2, w), w, { react: 6 * 60, aids: new Set([9]) });
+  assert.equal(g.window, 19 * 3600);
+  assert.ok(!g.players.some((e) => e.p.uid === 6));
+  // Si la reacción se come la ventana, nadie.
+  [g] = A.opsDefence(op2, A.planOps(op2, w), w, { react: 25 * 60 });
+  assert.equal(g.players.length, 0);
+  // Solo fakes: el plazo es la llegada del primero.
+  const op3 = { ...op, rows: [op.rows[0]] };
+  [g] = A.opsDefence(op3, A.planOps(op3, w), w);
+  assert.equal(g.onlyFake, true);
+});
+
+test("opsAllies traduce etiquetas a ids y separa las que no existen", () => {
+  const w = { alliances: [{ aid: 3, tag: "ABC" }, { aid: 4, tag: "D e F" }] };
+  const r = A.opsAllies(w, " abc; d e f ,XYZ,, ");
+  assert.deepEqual([...r.aids], [3, 4]);
+  assert.deepEqual(r.unknown, ["XYZ"]);
+});
+
+test("el enlace del plan conserva las alianzas aliadas y la reacción", () => {
+  const op = { name: "", land: 1795291200000, speed: 1, rows: [], allies: "ABC, DEF", react: 45 };
+  assert.deepEqual(A.opsDecode(A.opsEncode(op)), op);
+});
+
 test("troopSpeed aplica la tabla de velocidad de tropas y no la del mundo tal cual", () => {
   assert.deepEqual([1, 2, 3, 5, 10].map(A.troopSpeed), [1, 2, 2, 2, 4]);
   assert.deepEqual([4, 8, 20, 0, undefined].map(A.troopSpeed), [2, 2, 4, 1, 1]); // fuera de la tabla: el tramo que toca

@@ -43,17 +43,97 @@
       late: ok.filter((x) => x.send < now).length, first, last: ok.length ? Math.max(...ok.map((x) => x.land)) : null };
   };
 
+  /* ---------- Defensa del objetivo ---------- */
+
+  /* Unidades defensivas de una tribu: las que defienden más de lo que atacan, sin exploradores, asedio, jefe ni colono.
+     Índices de A.UNITS, de la más rápida a la más lenta. */
+  A.defUnits = (tid) => {
+    const us = A.UNITS[tid], st = A.STATS?.[tid];
+    if (!us || !st) return [];
+    const out = [];
+    for (let i = 0; i < 6; i++) {
+      const s = st[i];
+      if (s[0] === 0 && us[i][3] === 0) continue; // explorador
+      if (Math.max(s[1], s[2]) > s[0]) out.push(i);
+    }
+    return out.sort((a, b) => us[b][2] - us[a][2]);
+  };
+
+  /* Etiquetas de alianza escritas por el usuario («ABC, DEF») → ids. Las que no existen en el mundo van aparte. */
+  A.opsAllies = (w, text) => {
+    const aids = new Set(), unknown = [];
+    for (const raw of String(text ?? "").split(/[,;\n]+/)) {
+      const s = raw.trim(); if (!s) continue;
+      const a = w.alliances.find((a) => a.tag.toLowerCase() === s.toLowerCase());
+      if (a) aids.add(a.aid); else unknown.push(s);
+    }
+    return { aids, unknown };
+  };
+
+  /* Quién puede reforzar cada objetivo del plan a tiempo. El defensor ve venir el ataque cuando sale la primera
+     oleada hacia ese objetivo (real o fake: no sabe cuál es cuál) y necesita sus tropas dentro antes de que llegue
+     la primera real; si todas son fakes, antes de la primera. Le restamos `react` minutos de reacción.
+     Pueden reforzar las demás aldeas del dueño, las de su alianza y las de las alianzas `aids` (los pactos no son
+     públicos). Cada aldea se mide con la unidad defensiva más rápida y la más lenta de su tribu, sin plaza de
+     torneos ni artefactos. No sabemos qué tropas tiene nadie: solo quién podría llegar. */
+  A.opsDefence = (op, plan, w, { react = 0, aids = new Set() } = {}) => {
+    const groups = new Map();
+    for (const x of plan) {
+      if (!x.ok || !x.tv) continue;
+      const k = x.to.x + "|" + x.to.y;
+      let g = groups.get(k);
+      if (!g) groups.set(k, (g = { to: x.to, v: x.tv, p: x.tp, waves: 0, seen: Infinity, hit: Infinity, first: Infinity }));
+      g.waves++;
+      g.seen = Math.min(g.seen, x.send);
+      g.first = Math.min(g.first, x.land);
+      if (x.r.kind !== "fake") g.hit = Math.min(g.hit, x.land);
+    }
+    const speed = op.speed || 1;
+    return [...groups.values()].map((g) => {
+      g.onlyFake = !isFinite(g.hit);
+      if (g.onlyFake) g.hit = g.first;
+      g.lead = (g.hit - g.seen) / 1000;
+      g.window = g.lead - Math.max(0, +react || 0) * 60;
+      g.players = []; g.villages = 0; g.full = 0; g.pop = 0;
+      const owner = g.p;
+      if (!owner || owner.status === "natar") { g.natar = !!owner; return g; }
+      if (g.window <= 0) return g;
+      const ok = new Set(aids); if (owner.aid) ok.add(owner.aid);
+      const byP = new Map();
+      for (const v of w.villages) {
+        if (v.vid === g.v.vid) continue;
+        const p = w.pById.get(v.uid);
+        if (!p || p.status === "natar" || (p.uid !== owner.uid && !(p.aid && ok.has(p.aid)))) continue;
+        const units = A.defUnits(v.tid); if (!units.length) continue;
+        const dist = A.dist(g.to.x, g.to.y, v.x, v.y, w.R);
+        const fu = units[0], su = units[units.length - 1];
+        const fast = A.travel(dist, A.UNITS[v.tid][fu][2], { serverSpeed: speed });
+        if (fast > g.window) continue;
+        const slow = A.travel(dist, A.UNITS[v.tid][su][2], { serverSpeed: speed });
+        let e = byP.get(p.uid);
+        if (!e) byP.set(p.uid, (e = { p, owner: p.uid === owner.uid, n: 0, full: 0, pop: 0, fast: Infinity }));
+        e.n++; e.pop += v.pop; if (slow <= g.window) e.full++;
+        if (fast < e.fast) Object.assign(e, { v, dist, fast, slow, tid: v.tid, fu, su, margin: g.window - fast });
+      }
+      g.players = [...byP.values()].sort((a, b) => a.fast - b.fast);
+      for (const e of g.players) { g.villages += e.n; g.full += e.full; g.pop += e.pop; }
+      return g;
+    });
+  };
+
   /* Enlace: JSON compacto en base64 seguro para URL. Las filas van como arrays para que el enlace sea corto. */
   const b64 = (s) => { const b = new TextEncoder().encode(s); let o = ""; for (const c of b) o += String.fromCharCode(c); return btoa(o).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
   const unb64 = (s) => { const raw = atob(String(s).replace(/-/g, "+").replace(/_/g, "/")); return new TextDecoder().decode(Uint8Array.from(raw, (c) => c.charCodeAt(0))); };
-  A.opsEncode = (op) => b64(JSON.stringify({ n: op.name || "", l: op.land, s: op.speed || 1, r: op.rows.map((r) => [r.from, r.to, r.tid, r.unit, r.ts, r.kind === "fake" ? 1 : 0, r.offset || 0, r.who || ""]) }));
+  A.opsEncode = (op) => b64(JSON.stringify({ n: op.name || "", l: op.land, s: op.speed || 1, r: op.rows.map((r) => [r.from, r.to, r.tid, r.unit, r.ts, r.kind === "fake" ? 1 : 0, r.offset || 0, r.who || ""]),
+    ...(op.allies ? { a: op.allies } : {}), ...(op.react != null ? { rt: op.react } : {}) }));
   A.opsDecode = (code) => {
     try {
       const d = JSON.parse(unb64(code));
       if (!d || typeof d.l !== "number" || !Array.isArray(d.r)) return null;
       const txt = (x) => String(x ?? "").slice(0, 60);
       return { name: txt(d.n), land: d.l, speed: Math.max(1, Math.min(10, +d.s || 1)),
-        rows: d.r.slice(0, 200).filter(Array.isArray).map((a) => ({ from: txt(a[0]), to: txt(a[1]), tid: +a[2] || 1, unit: +a[3] || 0, ts: +a[4] || 0, kind: a[5] ? "fake" : "real", offset: +a[6] || 0, who: txt(a[7]) })) };
+        rows: d.r.slice(0, 200).filter(Array.isArray).map((a) => ({ from: txt(a[0]), to: txt(a[1]), tid: +a[2] || 1, unit: +a[3] || 0, ts: +a[4] || 0, kind: a[5] ? "fake" : "real", offset: +a[6] || 0, who: txt(a[7]) })),
+        ...(d.a ? { allies: String(d.a).slice(0, 200) } : {}), ...(d.rt != null ? { react: Math.max(0, Math.min(600, +d.rt || 0)) } : {}) };
     } catch { return null; }
   };
 

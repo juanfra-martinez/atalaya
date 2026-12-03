@@ -41,6 +41,16 @@
         <div class="table-wrap card-b"><table class="t ops-t" id="op-t"><thead><tr><th>${t("ops.c.kind")}</th><th>${t("ops.c.who")}</th><th>${t("tools.from")}</th><th>${t("tools.to")}</th><th>${t("ops.c.unit")}</th><th title="${A.esc(t("inact.ts"))}">${t("ops.c.ts")}</th><th title="${A.esc(t("ops.offsetTip"))}">${t("ops.c.offset")}</th><th class="r">${t("inact.dist")}</th><th class="r">${t("inact.time")}</th><th class="r">${t("ops.c.send")}</th><th class="r">${t("ops.c.in")}</th><th></th></tr></thead><tbody></tbody></table></div>
         <datalist id="op-pl">${w.players.slice(0, 400).map((p) => `<option value="${A.esc(p.name)}">`).join("")}</datalist>
         <div class="card-b" id="op-empty"></div></div>
+      <div class="card"><div class="card-h"><h2>${t("ops.def.title")}</h2><span class="sub">${t("ops.def.sub")}</span></div>
+        <div class="card-b">
+          <div class="fgrid cols-3">
+            <div class="field"><label for="op-allies">${t("ops.def.allies")}</label><input class="input" id="op-allies" maxlength="200" value="${A.esc(op.allies || "")}" placeholder="${A.esc(t("ops.def.alliesPh"))}"></div>
+            <div class="field"><label for="op-react">${t("ops.def.react")}</label><input class="input num" type="number" min="0" max="600" step="5" id="op-react" value="${op.react ?? 30}"></div>
+          </div>
+          <div class="muted def-warn" id="op-def-warn"></div>
+          <div id="op-def"></div>
+          <div class="explain def-note">${t("ops.def.note")}</div>
+        </div></div>
       <div class="card"><div class="card-h"><h2>${t("tools.notes")}</h2></div><div class="card-b notes-grid"><div class="explain">${t("ops.noteLink")}</div><div class="explain">${t("ops.noteTime")}</div><div class="explain">${t("ops.noteSpeed")}</div><div class="explain">${t("ops.noteOffset")}</div></div></div>`;
     const $ = (s) => A.$(s, root);
     const body = $("#op-t tbody");
@@ -58,8 +68,36 @@
       $("#op-kpi").innerHTML = fk("natar", s.ok, t("ops.k.waves")) + fk("inactive", s.real, t("ops.k.real")) + fk("slowing", s.fake, t("ops.k.fake")) + fk("natar", s.targets, t("ops.k.targets")) +
         fk(s.late ? "inactive" : "active", s.first == null ? "—" : s.first <= Date.now() ? t("tools.late") : A.dur((s.first - Date.now()) / 1000), t("ops.k.first"));
     };
+    /* Defensa del objetivo: quién puede reforzar a tiempo cada aldea atacada. Recorre todas las aldeas del mundo,
+       así que no va en el refresco de cada segundo, solo cuando cambia el plan. */
+    const defence = () => {
+      const { aids, unknown } = A.opsAllies(w, op.allies);
+      $("#op-def-warn").textContent = unknown.length ? t("ops.def.unknownTags", { t: unknown.join(", ") }) : "";
+      const groups = A.opsDefence(op, A.planOps(op, w), w, { react: op.react ?? 30, aids });
+      if (!groups.length) { $("#op-def").innerHTML = A.ui.empty(t("ops.def.none"), t("ops.def.noneSub")); return; }
+      const fk = (cls, v, label) => `<div class="fk ${cls}"><b>${v}</b><span>${A.esc(label)}</span></div>`;
+      const time = (tid, u, s, ok) => `<span class="${ok ? "" : "down"}" title="${A.esc(A.unitName(tid, u))}">${A.dur(s)}</span><br><span class="muted">${A.esc(A.unitName(tid, u))}${ok ? "" : " · " + t("ops.def.noArrive")}</span>`;
+      $("#op-def").innerHTML = groups.map((g) => {
+        const head = `<div class="def-h">${A.ui.tribe(g.v.tid, false)} <b>${A.esc(g.v.name)}</b> ${A.ui.coord(g.to.x, g.to.y)} ${g.p ? A.ui.player(g.p) + " " + A.ui.ally(g.p.aid) : ""}</div>`;
+        if (g.natar) return `<div class="def-t">${head}<div class="muted">${t("ops.def.natar")}</div></div>`;
+        const win = t(g.onlyFake ? "ops.def.windowFake" : "ops.def.window", { seen: A.esc(clock(g.seen)), lead: A.dur(g.lead), react: op.react ?? 30, win: g.window > 0 ? A.dur(g.window) : "0" });
+        if (g.window <= 0) return `<div class="def-t">${head}<div class="explain">${win} ${t("ops.def.late")}</div></div>`;
+        const act = g.players.filter((e) => e.p.status === "active" || e.p.status === "new").length;
+        const kp = `<div class="farm-kpis">${fk(g.players.length ? "inactive" : "active", g.players.length, t("ops.def.k.players"))}${fk("natar", act, t("ops.def.k.active"))}${fk("natar", g.villages, t("ops.def.k.villages"))}${fk("slowing", g.full, t("ops.def.k.full"))}${fk("natar", A.compact(g.pop), t("ops.def.k.pop"))}</div>`;
+        const rows = g.players.slice(0, 40).map((e) => `<tr class="${e.p.status === "inactive" ? "def-off" : ""}">
+            <td>${A.ui.tribe(e.tid, false)} ${A.ui.player(e.p)}${e.owner ? ` <span class="chip">${t("ops.def.owner")}</span>` : ""}</td><td>${A.ui.ally(e.p.aid)}</td>
+            <td class="r">${A.ui.coord(e.v.x, e.v.y)} <span class="num">${A.fmt(e.dist, 1)}</span></td>
+            <td class="r mono">${time(e.tid, e.fu, e.fast, true)}</td><td class="r mono">${e.su === e.fu ? "—" : time(e.tid, e.su, e.slow, e.slow <= g.window)}</td>
+            <td class="r mono up">${A.dur(e.margin)}</td><td class="r">${e.n}${e.full !== e.n ? ` <span class="muted">(${e.full})</span>` : ""}</td><td>${A.ui.pill(e.p.status)}</td></tr>`).join("");
+        const table = g.players.length ? `<div class="table-wrap"><table class="t def-tab"><thead><tr><th>${t("common.player")}</th><th>${t("common.alliance")}</th><th class="r">${t("nb.nearest")}</th><th class="r">${t("ops.def.c.fast")}</th><th class="r">${t("ops.def.c.slow")}</th><th class="r" title="${A.esc(t("ops.def.c.marginTip"))}">${t("ops.def.c.margin")}</th><th class="r" title="${A.esc(t("ops.def.c.villagesTip"))}">${t("ops.def.c.villages")}</th><th>${t("common.status")}</th></tr></thead><tbody>${rows}</tbody></table></div>${g.players.length > 40 ? `<div class="muted">${t("ops.def.more", { n: g.players.length - 40 })}</div>` : ""}`
+          : `<div class="muted">${t("ops.def.nobody")}</div>`;
+        return `<div class="def-t">${head}<div class="explain">${win}</div>${kp}${table}</div>`;
+      }).join("");
+    };
+    const defLater = A.debounce(defence, 250);
     /* Solo las celdas calculadas: no se tocan los campos mientras el usuario escribe en ellos. */
-    const refresh = () => {
+    const refresh = (withDefence = true) => {
+      if (withDefence) defLater();
       const plan = A.planOps(op, w), now = Date.now();
       for (const x of plan) {
         const tr = body.children[x.i]; if (!tr) continue;
@@ -105,7 +143,7 @@
       else if (e.target.closest("[data-del]")) { op.rows.splice(i, 1); save(); render(); }
     });
     $("#op-add").onclick = () => { op.rows.push(A.opsRowNew(op.rows[op.rows.length - 1] ? { ...op.rows[op.rows.length - 1], offset: (op.rows[op.rows.length - 1].offset || 0) - 1 } : null, h)); save(); render(); body.lastElementChild?.querySelector('[data-f="to"]')?.focus(); };
-    $("#op-clear").onclick = () => { const keep = { name: op.name, land: op.land, speed: op.speed }; op = { ...A.opsNew(w), ...keep }; save(); render(); };
+    $("#op-clear").onclick = () => { const keep = { name: op.name, land: op.land, speed: op.speed, allies: op.allies, react: op.react }; op = { ...A.opsNew(w), ...keep }; save(); render(); };
     $("#op-name").oninput = (e) => { op.name = e.target.value; save(); };
     $("#op-land").oninput = (e) => { const ms = fromInput(e.target.value, st.utc); if (ms != null) { op.land = ms; save(); refresh(); } };
     $("#op-speed").oninput = (e) => { op.speed = Math.max(1, Math.min(10, +e.target.value || 1)); save(); refresh(); };
@@ -120,7 +158,9 @@
       $("#op-mine").onclick = () => { history.replaceState(null, "", "#ops"); A.route(); };
     }
     render();
-    const iv = setInterval(refresh, 1000);
+    $("#op-allies").oninput = (e) => { op.allies = e.target.value; save(); defLater(); };
+    $("#op-react").oninput = (e) => { op.react = Math.max(0, Math.min(600, +e.target.value || 0)); save(); defLater(); };
+    const iv = setInterval(() => refresh(false), 1000);
     return () => clearInterval(iv);
   };
 })();

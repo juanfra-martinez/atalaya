@@ -760,3 +760,13 @@ body.fb-pip { padding: 10px 12px 14px; background: var(--bg); overflow: auto; he
 .prose p, .prose ul { margin: 0 0 10px; }
 .prose a { color: var(--accent); }
 .acct-err { margin: 0; padding: 9px 11px; border-radius: 8px; font-size: 13px; line-height: 1.45; color: var(--bad); background: color-mix(in srgb, var(--bad) 10%, transparent); border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent); }
+
+/* ---------- operaciones: defensa del objetivo ---------- */
+.def-t { display: grid; gap: 10px; padding: 14px 0; }
+.def-t + .def-t { border-top: 1px solid var(--line); }
+.def-h { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 15px; }
+.def-warn:empty { display: none; }
+.def-warn { color: var(--warn); margin-top: 8px; font-size: 12.5px; }
+.def-tab td { vertical-align: top; }
+.def-tab .def-off { opacity: .55; }
+.def-note { margin-top: 6px; }
