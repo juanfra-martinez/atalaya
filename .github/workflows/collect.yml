@@ -36,7 +36,6 @@ jobs:
     # Los secretos (y el token de GitHub) van solo en los pasos que los usan: así no los ve, por ejemplo,
     # el «pip install» de las dependencias.
     env:
-      HAS_FEEDS: ${{ secrets.ATALAYA_DISCORD_FEEDS != '' }}   # solo «true»/«false», no el secreto
       ATALAYA_DB: ${{ github.workspace }}/state/atalaya.db
       ATALAYA_CONCURRENCY: "3"
       ATALAYA_VILLAGE_RETENTION_DAYS: "5"     # world_export compara con 1 y 3 instantáneas atrás
@@ -108,16 +107,8 @@ jobs:
           ATALAYA_ALERT_RULES: ${{ secrets.ATALAYA_ALERT_RULES }}
         run: python -m atalaya.cli collect
 
-      - name: Avisos de Discord
-        # Va antes de la huella: lo que se avisa queda en la base y hay que guardarla para no repetirlo.
-        id: feeds
-        if: env.HAS_FEEDS == 'true'
-        continue-on-error: true   # un fallo de Discord no debe impedir guardar ni publicar (el paso «Resultado» lo marca)
-        working-directory: backend
-        env:
-          # Canales de avisos de Discord (README → "Avisos en Discord"): JSON con webhooks y avisos. Secreto.
-          ATALAYA_DISCORD_FEEDS: ${{ secrets.ATALAYA_DISCORD_FEEDS }}
-        run: python -m atalaya.cli feeds run
+      # Los avisos de Discord por webhook ya no se mandan desde aquí: desde diciembre de 2026 los publica
+      # AlianzaBot con sus propios datos (README → "Avisos en Discord"). `atalaya.cli feeds` sigue disponible.
 
       - name: ¿Hay cambios?
         id: changed
@@ -212,12 +203,6 @@ jobs:
           fallo=0
           if [ "${{ steps.collect.outcome }}" = "failure" ]; then
             echo "::error::La recolección falló; se publica lo que ya había"
-            fallo=1
-          fi
-          # Una configuración de avisos inválida calla todos los canales de Discord: que la pasada salga en rojo
-          # (GitHub avisa por correo) en vez de en verde.
-          if [ "${{ steps.feeds.outcome }}" = "failure" ]; then
-            echo "::error::Los avisos de Discord fallaron (¿configuración ATALAYA_DISCORD_FEEDS inválida?). Mira el paso «Avisos de Discord»."
             fallo=1
           fi
           exit $fallo
