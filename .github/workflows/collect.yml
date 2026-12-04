@@ -143,6 +143,8 @@ jobs:
           if [ -n "$ATALAYA_STATE_KEY" ]; then
             printf '%s' "$ATALAYA_STATE_KEY" | gpg --batch --quiet --yes --pinentry-mode loopback --passphrase-fd 0 \
               --symmetric --cipher-algo AES256 --output "state/$name.gpg" "state/$name"
+            # Antes de subirla, comprobar que se descifra y se descomprime (con pipefail, si no, el paso falla).
+            printf '%s' "$ATALAYA_STATE_KEY" | gpg --batch --quiet --pinentry-mode loopback --passphrase-fd 0 --decrypt "state/$name.gpg" | zstd -t -q -
             rm "state/$name"
             name="$name.gpg"
           else
@@ -153,11 +155,9 @@ jobs:
               --notes "Base SQLite de Atalaya entre pasadas de GitHub Actions, cifrada. Se actualiza sola; no borrar."
           fi
           gh release upload state "state/$name"
-          # Se conservan las dos últimas por si una subida queda a medias. Una vez cifrada, ninguna sin cifrar.
-          case "$name" in
-            *.gpg) keep='[.]db[.]zst[.]gpg$' ;;
-            *)     keep='[.]db[.]zst([.]gpg)?$' ;;
-          esac
+          # Se conservan las dos últimas (cifradas o no) por si una subida queda a medias: la última sin cifrar
+          # desaparece en la segunda pasada cifrada.
+          keep='[.]db[.]zst([.]gpg)?$'
           gh api "repos/${{ github.repository }}/releases/tags/state" \
             --jq '[.assets[] | select(.name | test("^atalaya-.*\\.db\\.zst"))] | sort_by(.created_at) | reverse | .[].name' |
             awk -v keep="$keep" '$0 ~ keep && kept < 2 { kept++; next } { print }' |
