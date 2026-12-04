@@ -18,10 +18,11 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
+from . import areas as areas_mod
 from . import detectors
 from .config import Feed, FeedsConfig
 from .discord import Client, Message, Result, render, to_text
@@ -129,7 +130,8 @@ def _pending(sections: list[detectors.Section], state: FeedState) -> list[detect
 class Runner:
     def __init__(self, con: sqlite3.Connection, cfg: FeedsConfig, *, client: Client | None = None,
                  now: datetime | None = None, dry_run: bool = False, replay: bool = False,
-                 echo: Callable[[str], None] | None = None, day: str | None = None, record: bool = True):
+                 echo: Callable[[str], None] | None = None, day: str | None = None, record: bool = True,
+                 areas: list[areas_mod.Area] | None = None):
         self.con, self.cfg = con, cfg
         self.record = record and not dry_run
         self.client = client
@@ -139,6 +141,35 @@ class Runner:
         self.day = day
         self.errors: list[tuple[str, str, str]] = []
         self.warnings: list[str] = list(cfg.warnings)
+        self.areas = areas  # None: se leen del registro cuando haga falta
+
+    def hook(self, feed: Feed):
+        hook = self.cfg.webhooks[feed.webhook]
+        return replace(hook, thread_id=feed.thread_id) if feed.thread_id else hook
+
+    def load_areas(self) -> list[areas_mod.Area] | None:
+        """Lee el registro de zonas con el webhook que lo mandó. None si no se puede (se avisa y se sigue)."""
+        if self.areas is not None:
+            return self.areas
+        reg = self.cfg.areas
+        if reg is None:
+            return None
+        client = self.client or Client()
+        try:
+            r, msg = client.get_message(self.cfg.webhooks[reg.webhook], reg.message_id)
+        finally:
+            if client is not self.client:
+                client.close()
+        if not r.ok or msg is None:
+            self.warnings.append(f"no se pudo leer el registro de zonas ({r.error}); los avisos por zona esperan "
+                                 "a la próxima pasada")
+            self.areas = []  # no se reintenta en esta pasada
+            return None
+        found, problems = areas_mod.parse(msg)
+        self.warnings += [f"registro de zonas: {p}" for p in problems]
+        self.areas = found
+        log.info("registro de zonas: %d zona(s)", len(found))
+        return found
 
     # --- entrega ---------------------------------------------------------------------------
     def _deliver(self, feed: Feed, state: FeedState, sections: list[detectors.Section], w: WorldDay | None,
@@ -147,13 +178,14 @@ class Runner:
             sections = _pending(sections, state)
         if not sections:
             return Result(True)
-        hook = self.cfg.webhooks[feed.webhook]
+        hook = self.hook(feed)
         msgs: list[Message] = render(sections, feed, self.cfg, hook, world=w.name if w else None,
                                      day=w.day if w else None, fetched_at=w.snap["fetched_at"] if w and w.snap else None)
         res.items += sum(len(s.items) or 1 for s in sections)
         for msg in msgs:
             if self.dry_run:
-                self.echo(f"── {feed.id} → #{hook.name}" + (f" · {day}" if day else ""))
+                where = f"#{hook.name}" + (f" › {feed.area.coord} r{feed.area.radius}" if feed.area else "")
+                self.echo(f"── {feed.id} → {where}" + (f" · {day}" if day else ""))
                 self.echo(to_text(msg))
                 res.messages += 1
                 continue
@@ -174,8 +206,8 @@ class Runner:
 
     # --- un aviso ---------------------------------------------------------------------------
     def run_feed(self, feed: Feed) -> FeedResult:
-        hook = self.cfg.webhooks[feed.webhook]
-        res = FeedResult(feed.id, feed.event, feed.server, hook.masked)
+        hook = self.hook(feed)
+        res = FeedResult(feed.id, feed.event, feed.server, hook.masked + (f" › {feed.thread_id}" if feed.thread_id else ""))
         if not self.con.execute("SELECT 1 FROM servers WHERE id=?", (feed.server,)).fetchone():
             res.note = f"el mundo {feed.server} no está en la base"
             self.warnings.append(f"{feed.id}: {res.note}")
@@ -241,7 +273,15 @@ class Runner:
         return res
 
     def run(self, only: set[str] | None = None) -> list[FeedResult]:
-        feeds = [f for f in self.cfg.feeds if f.enabled and (not only or f.id in only)]
+        feeds = []
+        for f in self.cfg.feeds:
+            if not f.enabled or (only and f.id not in only):
+                continue
+            if f.per_area:
+                found = self.load_areas()
+                feeds += areas_mod.expand(f, found or [])
+            else:
+                feeds.append(f)
         # Salud al final: así puede contar los fallos de los demás en esta misma pasada.
         feeds.sort(key=lambda f: f.event == "health")
         return [self.run_feed(f) for f in feeds]
@@ -260,6 +300,8 @@ def send_test(cfg: FeedsConfig, client: Client, only: set[str] | None = None) ->
         feeds = [f for f in cfg.feeds if f.webhook == name and f.enabled]
         lang = feeds[0].lang if feeds else cfg.lang
         lines = [f"• {describe(f, cfg)}" for f in feeds] or [t(lang, "test.none")]
+        if cfg.areas and cfg.areas.webhook == name:
+            lines.append("• 📍 " + ("registro de zonas de los miembros" if lang == "es" else "members' areas registry"))
         payload = {"username": hook.username or cfg.username, "allowed_mentions": {"parse": []},
                    "embeds": [{"title": t(lang, "test.title"), "color": 0x2ECC71,
                                "description": t(lang, "test.desc") + "\n" + "\n".join(lines),
@@ -278,12 +320,14 @@ def describe(feed: Feed, cfg: FeedsConfig) -> str:
         names = []
         for r in xs or []:
             if isinstance(r, str) and r.startswith("@"):
-                names.append("/".join(map(str, cfg.alliances.get(r[1:], []))) or r)
+                names.append("/".join(map(str, cfg.alliances.get(r[1:], []))))   # un grupo vacío no suma nada
             else:
                 names.append(str(r))
         return ", ".join(n for n in names if n) or "—"
 
     def scope() -> str:
+        if feed.per_area:
+            return t(L, "scope.area")
         parts = []
         if p.get("radius") and feed.center:
             parts.append(t(L, "scope.radius", r=int(p["radius"]), coord=f"({feed.center[0]}|{feed.center[1]})"))
@@ -293,6 +337,8 @@ def describe(feed: Feed, cfg: FeedsConfig) -> str:
 
     if feed.event == "inactive":
         near = t(L, "scope.radius", r=int(p["radius"]), coord=f"({feed.center[0]}|{feed.center[1]})") if p.get("radius") and feed.center else ""
+        if feed.per_area:
+            near = t(L, "scope.area")
         return t(L, "event.inactive", near=near, days=p["days"])
     if feed.event in ("conquest", "settlement", "alliance_moves"):
         return t(L, "event." + feed.event, scope=scope())

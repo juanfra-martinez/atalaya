@@ -60,9 +60,12 @@ EVENTS: dict[str, dict[str, tuple[Any, Any]]] = {
 DAILY_EVENTS = {"inactive", "conquest", "settlement", "alliance_moves", "player_watch", "alliance_report",
                 "world_digest"}
 DEFAULT_MAX_ITEMS = {"inactive": 25, "conquest": 30, "settlement": 25, "alliance_moves": 30}
-COMMON = {"id", "event", "webhook", "server", "title", "lang", "mention", "center", "max_items", "enabled", "note"}
+COMMON = {"id", "event", "webhook", "server", "title", "lang", "mention", "center", "max_items", "enabled", "note",
+          "per_area"}
+# Avisos que se pueden repartir por zonas de miembros ("per_area": true; ver areas.py).
+AREA_EVENTS = ("inactive", "conquest", "settlement", "alliance_moves")
 TOP_KEYS = {"version", "server", "home", "lang", "site_url", "username", "avatar_url", "alliances", "webhooks",
-            "feeds", "$schema", "note"}
+            "feeds", "areas", "$schema", "note"}
 
 
 class ConfigError(ValueError):
@@ -99,10 +102,25 @@ class Feed:
     center: tuple[int, int] | None = None
     max_items: int = 20
     enabled: bool = True
+    per_area: bool = False          # se reparte en un aviso por zona de miembro
+    thread_id: str | None = None    # hilo de la zona (avisos ya repartidos)
+    base_id: str | None = None      # aviso del que sale (avisos ya repartidos)
+    area: Any = None                # areas.Area (avisos ya repartidos)
+
+    @property
+    def root(self) -> str:
+        return self.base_id or self.id
 
     @property
     def daily(self) -> bool:
         return self.event in DAILY_EVENTS
+
+
+@dataclass
+class AreasRegistry:
+    """Dónde está el registro de zonas: un mensaje que mandó este webhook (ver areas.py)."""
+    webhook: str
+    message_id: str
 
 
 @dataclass
@@ -117,6 +135,7 @@ class FeedsConfig:
     webhooks: dict[str, Webhook]
     feeds: list[Feed]
     warnings: list[str] = field(default_factory=list)
+    areas: AreasRegistry | None = None
 
     def by_id(self, fid: str) -> Feed:
         for f in self.feeds:
@@ -215,6 +234,9 @@ def _mention(where: str, raw: Any, problems: list[str]) -> str | None:
     for p in parts:
         if re.fullmatch(r"\d{5,25}", p):
             p = f"<@&{p}>"  # un id suelto es un rol
+        if p == "@member":
+            out.append(p)  # el miembro dueño de la zona (avisos per_area)
+            continue
         if not MENTION_RE.match(p):
             problems.append(f"{where}: mención «{p}» no válida (usa <@&id_del_rol>, el id del rol, @here o @everyone)")
             continue
@@ -291,6 +313,18 @@ def load(raw: str | dict | None = None, *, env: dict | None = None) -> FeedsConf
             if hook:
                 webhooks[name] = hook
 
+    areas = None
+    araw = data.get("areas")
+    if araw is not None:
+        if not isinstance(araw, dict) or set(araw) - {"webhook", "message_id", "note"}:
+            problems.append('areas: debe ser {"webhook": "<webhook que mandó el registro>", "message_id": "<id del mensaje>"}')
+        elif araw.get("webhook") not in webhooks:
+            problems.append(f'areas: el webhook «{araw.get("webhook")}» no está en "webhooks"')
+        elif not re.fullmatch(r"\d{15,25}", str(araw.get("message_id", ""))):
+            problems.append("areas: message_id debe ser el id numérico del mensaje de registro")
+        else:
+            areas = AreasRegistry(str(araw["webhook"]), str(araw["message_id"]))
+
     feeds: list[Feed] = []
     fraw = data.get("feeds")
     if not isinstance(fraw, list) or not fraw:
@@ -336,6 +370,19 @@ def load(raw: str | dict | None = None, *, env: dict | None = None) -> FeedsConf
             center = parse_coord(f["center"])
             if center is None:
                 problems.append(f'{where}: center: usa "x|y"')
+        per_area = f.get("per_area", False)
+        if not isinstance(per_area, bool):
+            problems.append(f"{where}: per_area debe ser true o false")
+            per_area = False
+        if per_area:
+            if event not in AREA_EVENTS:
+                problems.append(f"{where}: per_area solo vale para {', '.join(AREA_EVENTS)}")
+            if araw is None:
+                problems.append(f'{where}: per_area necesita "areas" arriba (dónde está el registro de zonas)')
+            if hook in webhooks and webhooks[hook].thread_id:
+                problems.append(f"{where}: con per_area, el webhook no puede llevar thread_id (cada zona va a su hilo)")
+            if center is None:
+                center = (0, 0)  # lo pone cada zona
         if params.get("radius") and center is None:
             problems.append(f'{where}: «radius» necesita un centro: añade "home" arriba o "center" al aviso')
         if event == "inactive" and params.get("sort") == "distance" and center is None:
@@ -357,13 +404,15 @@ def load(raw: str | dict | None = None, *, env: dict | None = None) -> FeedsConf
             enabled = True
         feeds.append(Feed(id=fid, event=event, webhook=str(hook), server=str(fserver or ""), lang=flang,
                           params=params, title=f.get("title"), mention=_mention(where, f.get("mention"), problems),
-                          center=center, max_items=max_items, enabled=enabled))
+                          center=center, max_items=max_items, enabled=enabled, per_area=per_area))
+        if feeds[-1].mention and "@member" in feeds[-1].mention and not per_area:
+            problems.append(f"{where}: «@member» solo tiene sentido con per_area (es el dueño de cada zona)")
     if problems:
         raise ConfigError(problems)
     cfg = FeedsConfig(server=server, home=home, lang=lang, site_url=site.rstrip("/") + "/" if site else None,
                       username=str(data.get("username") or "Atalaya")[:80], avatar_url=data.get("avatar_url"),
-                      alliances=alliances, webhooks=webhooks, feeds=feeds)
-    unused = set(webhooks) - {f.webhook for f in feeds}
+                      alliances=alliances, webhooks=webhooks, feeds=feeds, areas=areas)
+    unused = set(webhooks) - {f.webhook for f in feeds} - ({areas.webhook} if areas else set())
     if unused:
         cfg.warnings.append(f"webhooks sin ningún aviso: {', '.join(sorted(unused))}")
     return cfg

@@ -73,7 +73,7 @@ T: dict[str, dict[str, str]] = {
         "event.alliance_moves": "🔀 Cambios de alianza{scope}", "event.player_watch": "👁️ Jugadores vigilados: {players}",
         "event.alliance_report": "🛡️ Resumen diario de {alliances}", "event.world_digest": "🌍 Resumen diario del mundo",
         "event.calendar": "📅 Recordatorios de artefactos y planos", "event.health": "⚠️ Avisos técnicos de Atalaya",
-        "scope.radius": " a {r} casillas de {coord}", "scope.alliances": " de {alliances}", "scope.or": " o",
+        "scope.radius": " a {r} casillas de {coord}", "scope.area": " en la zona de cada miembro (en su hilo)", "scope.alliances": " de {alliances}", "scope.or": " o",
     },
     "en": {
         "pop": "pop", "vil": "vil", "fields": "fields", "days_short": "d", "no_alliance": "no alliance",
@@ -134,7 +134,7 @@ T: dict[str, dict[str, str]] = {
         "event.alliance_moves": "🔀 Alliance changes{scope}", "event.player_watch": "👁️ Watched players: {players}",
         "event.alliance_report": "🛡️ Daily summary of {alliances}", "event.world_digest": "🌍 Daily world summary",
         "event.calendar": "📅 Artefact and plan reminders", "event.health": "⚠️ Atalaya technical notices",
-        "scope.radius": " within {r} fields of {coord}", "scope.alliances": " involving {alliances}", "scope.or": " or",
+        "scope.radius": " within {r} fields of {coord}", "scope.area": " in each member's area (in their own thread)", "scope.alliances": " involving {alliances}", "scope.or": " or",
     },
 }
 
