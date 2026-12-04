@@ -16,7 +16,6 @@ porque el secreto no se puede leer después de guardarlo y un error silencioso d
 from __future__ import annotations
 
 import difflib
-import hashlib
 import json
 import os
 import re
@@ -369,10 +368,3 @@ def load(raw: str | dict | None = None, *, env: dict | None = None) -> FeedsConf
         cfg.warnings.append(f"webhooks sin ningún aviso: {', '.join(sorted(unused))}")
     return cfg
 
-
-def fingerprint(cfg: FeedsConfig) -> str:
-    """Huella de la configuración sin secretos (para saber si ha cambiado)."""
-    h = hashlib.sha256()
-    for f in cfg.feeds:
-        h.update(json.dumps([f.id, f.event, f.webhook, f.server, f.params], sort_keys=True, default=str).encode())
-    return h.hexdigest()[:12]
