@@ -41,7 +41,7 @@ El servicio `collector` descubre los mundos y descarga sus `map.sql`. La primera
 
 La versión publicada no necesita ninguna máquina encendida. El workflow [`.github/workflows/collect.yml`](.github/workflows/collect.yml) se ejecuta **cada hora**:
 
-1. Restaura la base SQLite desde la release `state` del repositorio (comprimida con zstd, unos 70 MB).
+1. Restaura la base SQLite desde la release `state` del repositorio (comprimida con zstd, unos 70 MB, y cifrada con el secreto `ATALAYA_STATE_KEY`).
 2. Ejecuta `collect`, que descubre los mundos y descarga los `map.sql` que hayan cambiado.
 3. Si no hay nada nuevo, termina en un par de minutos. Si lo hay, **poda** la base (`prune`: 5 instantáneas por aldea, 60 de historial por jugador y alianza, mundos terminados 14 días), la guarda como un fichero nuevo de la release (se conservan los dos últimos) y **publica** la web.
 4. La web se genera con `export-static` (un JSON por mundo con lo mismo que devolvería la API) y `web/build.py --static data`, y se despliega en GitHub Pages.
@@ -53,7 +53,7 @@ Limitaciones frente al servidor:
 - No hay API: los **avisos de Discord** no se crean desde la web. Los canales de avisos se configuran en el secreto `ATALAYA_DISCORD_FEEDS` (apartado *Avisos en Discord*). Las alertas sueltas antiguas, en el secreto `ATALAYA_ALERT_RULES` del repositorio (*Settings → Secrets and variables → Actions*), con una lista JSON de `{server_id, kind, params, webhook_url, label}`. La página *Vigilancia* tiene un botón para copiar en ese formato las alertas creadas en tu navegador. En la base publicada solo queda una huella del webhook, nunca la URL.
 - Los mundos de `ATALAYA_EXTRA_SERVERS` y `ATALAYA_IGNORE_SERVERS` se definen como *variables* del repositorio.
 - El mundo que se abre la primera vez se fija con la variable `ATALAYA_DEFAULT_SERVER` (por ejemplo `ts7.x1.international.travian.com`). Sin ella se abre el que tiene más jugadores. Después, cada navegador recuerda el último mundo elegido, y si el jugador tiene marcada su aldea en un mundo se abre ese (también en otro dispositivo con la misma cuenta).
-- El repositorio tiene que ser público para tener GitHub Pages y minutos de Actions ilimitados con el plan gratuito. La base de la release es pública, igual que los `map.sql` de los que sale.
+- El repositorio tiene que ser público para tener GitHub Pages y minutos de Actions ilimitados con el plan gratuito. La release `state` también es pública: por eso la base va **cifrada** (GPG, AES-256) con el secreto `ATALAYA_STATE_KEY`, porque además de los datos del mapa guarda las zonas de los miembros, a quién se vigila y cuál es la alianza propia. Sin ese secreto se publica sin cifrar, con un aviso en la pasada. Si el secreto se pierde o cambia, la pasada falla en vez de empezar de cero; para empezar de cero a propósito, lánzala a mano con `fresh=true`.
 
 Lo que el usuario guarda (aldea, vigilados, listas de vacas, terreno, operaciones) vive en su navegador, igual que con el servidor, salvo que inicie sesión (siguiente apartado).
 
@@ -101,7 +101,7 @@ Atalaya puede mandar a uno o varios canales de tu servidor de Discord lo que pas
 
 Sin `server` se usa la variable `ATALAYA_DEFAULT_SERVER`. Varios avisos pueden ir al mismo canal y un aviso puede repetirse con filtros distintos (cada uno con su `id`). Para un foro de Discord, el webhook admite `{"url": "…", "thread_id": "…"}`. El secreto no se puede leer después de guardarlo: guarda tu copia del JSON en un sitio seguro (las URL de los webhooks permiten escribir en tus canales).
 
-**Antes de guardarlo**, con la base de la release `state` descomprimida:
+**Antes de guardarlo**, con la base de la release `state` descifrada (`gpg --decrypt`, con la clave de `ATALAYA_STATE_KEY`) y descomprimida:
 
 ```bash
 cd backend
@@ -282,6 +282,7 @@ Todo se calcula en el navegador con lo que el jugador pega o escribe; Atalaya no
 | `ATALAYA_ENDED_RETENTION_DAYS` | `0` (siempre) | Días que `prune` guarda un mundo terminado antes de borrarlo |
 | `ATALAYA_ALERT_RULES` | — | Reglas de alerta en JSON, para la versión sin servidor (ver arriba) |
 | `ATALAYA_DISCORD_FEEDS` | — | Canales de avisos de Discord en JSON (apartado *Avisos en Discord*) |
+| `ATALAYA_STATE_KEY` | — | Secreto: clave con la que el workflow cifra la base en la release `state` |
 | `ATALAYA_SITE_URL` | — | Dirección de la web, para los enlaces de los avisos (el workflow la pone sola) |
 | `ATALAYA_HISTORY_DAYS` | `21` | Historial que se envía al navegador |
 | `ATALAYA_CORS_ORIGINS` | `*` | Si sirves la web desde otro dominio |
