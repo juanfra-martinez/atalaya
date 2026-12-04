@@ -17,10 +17,9 @@ on:
     branches: [main]
     paths: ["backend/**", "web/**", ".github/workflows/collect.yml"]
 
+# Mínimo por defecto; cada job pide solo lo suyo.
 permissions:
-  contents: write   # release "state" y commit de mantenimiento
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: atalaya-collect
@@ -30,27 +29,28 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 50
+    permissions:
+      contents: write   # release "state" y commit de mantenimiento
     outputs:
       deploy: ${{ steps.changed.outputs.deploy }}
+    # Los secretos (y el token de GitHub) van solo en los pasos que los usan: así no los ve, por ejemplo,
+    # el «pip install» de las dependencias.
     env:
-      GH_TOKEN: ${{ github.token }}
+      HAS_FEEDS: ${{ secrets.ATALAYA_DISCORD_FEEDS != '' }}   # solo «true»/«false», no el secreto
       ATALAYA_DB: ${{ github.workspace }}/state/atalaya.db
       ATALAYA_CONCURRENCY: "3"
       ATALAYA_VILLAGE_RETENTION_DAYS: "5"     # world_export compara con 1 y 3 instantáneas atrás
       ATALAYA_DAY_RETENTION_DAYS: "60"        # historial por jugador/alianza y eventos
       ATALAYA_ENDED_RETENTION_DAYS: "14"      # mundos terminados
       ATALAYA_USER_AGENT: "AtalayaBot/1.0 (+https://github.com/${{ github.repository }}; public map.sql, 1 download/day)"
-      ATALAYA_ALERT_RULES: ${{ secrets.ATALAYA_ALERT_RULES }}
-      # Canales de avisos de Discord (README → "Avisos en Discord"): JSON con webhooks y avisos. Secreto.
-      ATALAYA_DISCORD_FEEDS: ${{ secrets.ATALAYA_DISCORD_FEEDS }}
       ATALAYA_DEFAULT_SERVER: ${{ vars.ATALAYA_DEFAULT_SERVER }}   # mundo de los avisos que no digan "server"
       ATALAYA_SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
       ATALAYA_EXTRA_SERVERS: ${{ vars.ATALAYA_EXTRA_SERVERS }}
       ATALAYA_IGNORE_SERVERS: ${{ vars.ATALAYA_IGNORE_SERVERS }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0   # v7
         with:
           python-version: "3.12"
           cache: pip
@@ -60,6 +60,8 @@ jobs:
         run: pip install -r backend/requirements.txt
 
       - name: Restaurar la base
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p state
           asset=$(gh api "repos/${{ github.repository }}/releases/tags/state" \
@@ -82,13 +84,19 @@ jobs:
         id: collect
         continue-on-error: true   # si falla, se publica lo que ya había
         working-directory: backend
+        env:
+          ATALAYA_ALERT_RULES: ${{ secrets.ATALAYA_ALERT_RULES }}
         run: python -m atalaya.cli collect
 
       - name: Avisos de Discord
         # Va antes de la huella: lo que se avisa queda en la base y hay que guardarla para no repetirlo.
-        if: env.ATALAYA_DISCORD_FEEDS != ''
-        continue-on-error: true   # un fallo de Discord no debe impedir guardar ni publicar
+        id: feeds
+        if: env.HAS_FEEDS == 'true'
+        continue-on-error: true   # un fallo de Discord no debe impedir guardar ni publicar (el paso «Resultado» lo marca)
         working-directory: backend
+        env:
+          # Canales de avisos de Discord (README → "Avisos en Discord"): JSON con webhooks y avisos. Secreto.
+          ATALAYA_DISCORD_FEEDS: ${{ secrets.ATALAYA_DISCORD_FEEDS }}
         run: python -m atalaya.cli feeds run
 
       - name: ¿Hay cambios?
@@ -105,6 +113,8 @@ jobs:
 
       - name: Podar y guardar la base
         if: steps.changed.outputs.data == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           (cd backend && python -m atalaya.cli prune --vacuum)
           name="atalaya-$(date -u +%Y%m%d-%H%M%S).db.zst"
@@ -133,7 +143,7 @@ jobs:
           (cd backend && python -m atalaya.cli export-static ../_site/data)
           python web/build.py --static data --out _site/index.html
 
-      - uses: actions/upload-pages-artifact@v5
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9   # v5
         if: steps.changed.outputs.deploy == 'true'
         with:
           path: _site
@@ -165,19 +175,30 @@ jobs:
       - name: Resultado
         if: always()
         run: |
+          fallo=0
           if [ "${{ steps.collect.outcome }}" = "failure" ]; then
             echo "::error::La recolección falló; se publica lo que ya había"
-            exit 1
+            fallo=1
           fi
+          # Una configuración de avisos inválida calla todos los canales de Discord: que la pasada salga en rojo
+          # (GitHub avisa por correo) en vez de en verde.
+          if [ "${{ steps.feeds.outcome }}" = "failure" ]; then
+            echo "::error::Los avisos de Discord fallaron (¿configuración ATALAYA_DISCORD_FEEDS inválida?). Mira el paso «Avisos de Discord»."
+            fallo=1
+          fi
+          exit $fallo
 
   deploy:
     needs: collect
     if: ${{ !cancelled() && needs.collect.outputs.deploy == 'true' }}
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - name: Desplegar en GitHub Pages
         id: deploy
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346   # v5
