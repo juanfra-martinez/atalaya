@@ -59,6 +59,8 @@ Lo que el usuario guarda (aldea, vigilados, listas de vacas, terreno, operacione
 
 ### Avisos en Discord (canales por webhook)
 
+> **Desde diciembre de 2026 el workflow ya no manda estos avisos:** el servidor de la alianza los recibe de AlianzaBot, que los genera con sus propios datos del mapa y en el idioma del servidor. El código (`atalaya.cli feeds`) sigue aquí; para volver a usarlo habría que reponer el paso «Avisos de Discord» en `collect.yml` y el secreto `ATALAYA_DISCORD_FEEDS`.
+
 Atalaya puede mandar a uno o varios canales de tu servidor de Discord lo que pasa en un mundo, cada día en cuanto se descarga su `map.sql` (en la versión publicada, en la pasada horaria siguiente). No hace falta ningún bot: cada canal recibe por un **webhook** (*Ajustes del canal → Integraciones → Webhooks → Nuevo webhook → Copiar URL*).
 
 | `event` | Qué avisa | Parámetros (todos opcionales salvo los marcados) |
