@@ -62,15 +62,35 @@ jobs:
       - name: Restaurar la base
         env:
           GH_TOKEN: ${{ github.token }}
+          # La release es pública (repositorio público): la base va cifrada porque guarda las zonas de los
+          # miembros, a quién se vigila y la alianza propia (feed_state, alert_rules...).
+          ATALAYA_STATE_KEY: ${{ secrets.ATALAYA_STATE_KEY }}
         run: |
           mkdir -p state
           asset=$(gh api "repos/${{ github.repository }}/releases/tags/state" \
-                    --jq '[.assets[] | select(.name | test("^atalaya-.*\\.db\\.zst$"))] | sort_by(.created_at) | last | .name // empty' 2>/dev/null || true)
+                    --jq '[.assets[] | select(.name | test("^atalaya-.*\\.db\\.zst(\\.gpg)?$"))] | sort_by(.created_at) | last | .name // empty' 2>/dev/null || true)
           if [ -n "$asset" ]; then
             gh release download state --pattern "$asset" --dir state
-            zstd -d -q "state/$asset" -o state/atalaya.db
-            rm "state/$asset"
-            echo "Restaurada $asset ($(du -h state/atalaya.db | cut -f1))"
+            packed="state/$asset"
+            case "$asset" in *.gpg)
+              if [ -n "$ATALAYA_STATE_KEY" ] && printf '%s' "$ATALAYA_STATE_KEY" | gpg --batch --quiet \
+                   --pinentry-mode loopback --passphrase-fd 0 --decrypt --output "${packed%.gpg}" "$packed"; then
+                rm "$packed"
+                packed="${packed%.gpg}"
+              elif [ "${{ inputs.fresh }}" = "true" ]; then
+                echo "::warning::No se pudo descifrar $asset (¿cambió ATALAYA_STATE_KEY?): se empieza de cero"
+                rm -f "$packed" "${packed%.gpg}"
+                packed=""
+              else
+                echo "::error::No se pudo descifrar $asset: falta el secreto ATALAYA_STATE_KEY o no es el que la cifró. Lánzalo a mano con fresh=true para empezar de cero."
+                exit 1
+              fi ;;
+            esac
+            if [ -n "$packed" ]; then
+              zstd -d -q "$packed" -o state/atalaya.db
+              rm "$packed"
+              echo "Restaurada $asset ($(du -h state/atalaya.db | cut -f1))"
+            fi
           elif [ "${{ inputs.fresh }}" = "true" ]; then
             echo "::warning::No hay base guardada: se empieza de cero"
           else
@@ -115,18 +135,32 @@ jobs:
         if: steps.changed.outputs.data == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          ATALAYA_STATE_KEY: ${{ secrets.ATALAYA_STATE_KEY }}
         run: |
           (cd backend && python -m atalaya.cli prune --vacuum)
           name="atalaya-$(date -u +%Y%m%d-%H%M%S).db.zst"
           zstd -q -T0 -10 state/atalaya.db -o "state/$name"
+          if [ -n "$ATALAYA_STATE_KEY" ]; then
+            printf '%s' "$ATALAYA_STATE_KEY" | gpg --batch --quiet --yes --pinentry-mode loopback --passphrase-fd 0 \
+              --symmetric --cipher-algo AES256 --output "state/$name.gpg" "state/$name"
+            rm "state/$name"
+            name="$name.gpg"
+          else
+            echo "::warning::Sin el secreto ATALAYA_STATE_KEY la base se publica sin cifrar en la release 'state', que es pública."
+          fi
           if ! gh release view state >/dev/null 2>&1; then
             gh release create state --title "Estado del recolector" --latest=false --prerelease \
-              --notes "Base SQLite de Atalaya entre pasadas de GitHub Actions. Se actualiza sola; no borrar."
+              --notes "Base SQLite de Atalaya entre pasadas de GitHub Actions, cifrada. Se actualiza sola; no borrar."
           fi
           gh release upload state "state/$name"
-          # Se conservan las dos últimas por si una subida queda a medias.
+          # Se conservan las dos últimas por si una subida queda a medias. Una vez cifrada, ninguna sin cifrar.
+          case "$name" in
+            *.gpg) keep='[.]db[.]zst[.]gpg$' ;;
+            *)     keep='[.]db[.]zst([.]gpg)?$' ;;
+          esac
           gh api "repos/${{ github.repository }}/releases/tags/state" \
-            --jq '[.assets[] | select(.name | test("^atalaya-.*\\.db\\.zst$"))] | sort_by(.created_at) | reverse | .[2:] | .[].name' |
+            --jq '[.assets[] | select(.name | test("^atalaya-.*\\.db\\.zst"))] | sort_by(.created_at) | reverse | .[].name' |
+            awk -v keep="$keep" '$0 ~ keep && kept < 2 { kept++; next } { print }' |
             while read -r old; do gh release delete-asset state "$old" -y; done
           echo "Guardada $name ($(du -h "state/$name" | cut -f1))"
 
