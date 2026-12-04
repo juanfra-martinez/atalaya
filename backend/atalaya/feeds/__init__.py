@@ -3,6 +3,7 @@
 Configuración: ``ATALAYA_DISCORD_FEEDS`` (ver ``config.py`` y el README). Uso desde la línea de comandos:
 ``python -m atalaya.cli feeds check|preview|test|run|status``.
 """
+from . import areas
 from .config import EVENTS, ConfigError, FeedsConfig, load
 from .engine import Runner, describe, prune, send_test
 

@@ -118,6 +118,18 @@ python -m atalaya.cli --db atalaya.db feeds preview --file feeds.json --send   #
 - **Sin menciones accidentales**: solo se menciona lo que pongas en `mention`; los nombres del juego se escapan para que no puedan inyectar formato ni `@everyone`.
 - **Seguro**: las URL de los webhooks solo están en el secreto; la base publicada no las contiene.
 
+**Zonas de cada miembro.** En una alianza, a cada uno le interesa lo que pasa alrededor de *su* aldea (la que elija, no la primera). Con `"per_area": true`, un aviso `inactive`, `conquest`, `settlement` o `alliance_moves` se reparte en uno por miembro, con el centro y el radio que ese miembro eligió, y llega a su hilo personal dentro del canal del webhook. Las zonas no van en el secreto: las apunta el bot del servidor (`/area` en travian_bot) en un **registro**, un mensaje fijado que manda el propio webhook de Atalaya, y Atalaya lo lee en cada pasada con ese webhook (un webhook puede leer sus propios mensajes; no hace falta ninguna credencial más):
+
+```json
+"areas": {"webhook": "bot-log", "message_id": "<id del mensaje de registro>"},
+"feeds": [
+  {"id": "zona-inactivos", "event": "inactive", "webhook": "vecindario", "per_area": true, "days": 3},
+  {"id": "zona-conquistas", "event": "conquest", "webhook": "vecindario", "per_area": true, "mention": "@member"}
+]
+```
+
+El registro es texto, una zona por línea tras la marca `atalaya-areas v1`: `<id del hilo> <x> <y> <radio> [<id del miembro>]`. `"mention": "@member"` menciona al dueño de cada zona. Cada zona tiene su propio estado (`<id>#<hilo>` en `feeds status`): una zona nueva empieza por el día de hoy, y si el registro no se puede leer, los avisos por zona esperan a la pasada siguiente y el canal de salud lo cuenta.
+
 Las reglas antiguas de `ATALAYA_ALERT_RULES` siguen funcionando.
 
 ### Cuentas y sincronización (opcional, con Supabase)

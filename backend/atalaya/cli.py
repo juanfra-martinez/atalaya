@@ -122,6 +122,17 @@ def feeds_cmd(a) -> int:
                 for m in missing:
                     print(f"  ! el jugador «{m}» no existe en {f.server}")
                     problems += 1
+        if cfg.areas:
+            runner = feng.Runner(con, cfg, dry_run=True)
+            found = runner.load_areas()
+            if found is None:
+                print("\n✗ " + runner.warnings[-1])
+                problems += 1
+            else:
+                print(f"\nZonas de miembros ({len(found)}): "
+                      + (", ".join(f"{z.coord} r{z.radius}" for z in found) or "ninguna todavía"))
+                for wmsg in runner.warnings[len(cfg.warnings):]:
+                    print(f"! {wmsg}")
         for wmsg in cfg.warnings:
             print(f"\n! {wmsg}")
         print("\n" + ("Todo correcto." if not problems else f"{problems} aviso(s) a revisar."))
@@ -129,6 +140,14 @@ def feeds_cmd(a) -> int:
     if a.action == "status":
         rows = {(r["feed_id"], r["server_id"]): r for r in con.execute("SELECT * FROM feed_state")}
         for f in cfg.feeds:
+            if f.per_area:
+                subs = sorted(k for k in rows if k[0].startswith(f.id + "#") and k[1] == f.server)
+                print(f"• {f.id}: por zonas, {len(subs)} zona(s) con estado")
+                for k in subs:
+                    r = rows[k]
+                    print(f"    › hilo {k[0].split('#', 1)[1]}: último día {r['last_day'] or '—'} · {r['sent']} mensajes"
+                          + (f" · ✗ {r['last_error']}" if r["last_error"] else ""))
+                continue
             r = rows.get((f.id, f.server))
             if r is None:
                 print(f"• {f.id}: aún no se ha ejecutado")

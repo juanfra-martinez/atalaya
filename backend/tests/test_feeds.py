@@ -435,3 +435,104 @@ def test_cli_check_and_preview(tmp_path, capsys, monkeypatch):
     with pytest.raises(SystemExit) as e:
         cli.main(["--db", str(db), "feeds", "check", "--file", str(conf)])
     assert e.value.code == 1
+
+
+# --- zonas de los miembros ---------------------------------------------------------------------------
+T1, T2 = "1111111111111111111", "2222222222222222222"
+U1 = "3333333333333333333"
+
+
+class AreaRecorder(Recorder):
+    """Recorder que además sirve el mensaje de registro de zonas y apunta a qué hilo va cada envío."""
+
+    def __init__(self, message=None, error=None):
+        super().__init__()
+        self.message, self.error, self.reads, self.threads = message, error, 0, []
+
+    def get_message(self, hook, message_id):
+        self.reads += 1
+        if self.error:
+            return Result(False, error=self.error), None
+        return Result(True), self.message
+
+    def send(self, hook, payload):
+        self.threads.append(hook.thread_id)
+        return super().send(hook, payload)
+
+
+def _area_cfg(**feed):
+    return _cfg([{"id": "zona", "event": "settlement", "webhook": "a", "per_area": True, **feed},
+                 {"id": "salud", "event": "health", "webhook": "b"}],
+                areas={"webhook": "b", "message_id": "4444444444444444444"})
+
+
+def test_areas_registry_parse_and_render():
+    msg = feeds.areas.render([feeds.areas.Area(T1, 3, 3, 5, U1), feeds.areas.Area(T2, -60, -60, 20)])
+    found, problems = feeds.areas.parse(msg)
+    assert found == [feeds.areas.Area(T1, 3, 3, 5, U1), feeds.areas.Area(T2, -60, -60, 20)] and problems == []
+    found, problems = feeds.areas.parse({"content": "hola", "embeds": []})
+    assert found == [] and "marca" in problems[0]
+    found, problems = feeds.areas.parse({"content": f"atalaya-areas v1\n{T1} 900 0 5\n{T2} 1 1 5\n{T2} 2 2 7"})
+    assert found == [feeds.areas.Area(T2, 2, 2, 7)] and "fuera de rango" in problems[0]
+
+
+def test_areas_config_validation():
+    cfg = _area_cfg(mention="@member")
+    assert cfg.areas.webhook == "b" and cfg.feeds[0].per_area and "webhooks sin" not in " ".join(cfg.warnings)
+    with pytest.raises(ConfigError) as e:
+        _cfg([{"event": "world_digest", "webhook": "a", "per_area": True},
+              {"event": "conquest", "webhook": "a", "mention": "@member"}])
+    text = "\n".join(e.value.problems)
+    assert "per_area solo vale" in text and 'necesita "areas"' in text and "@member" in text
+    with pytest.raises(ConfigError) as e:
+        _cfg([{"event": "calendar", "webhook": "a"}], areas={"webhook": "zz", "message_id": "1"})
+    assert "areas" in e.value.problems[0]
+
+
+def test_per_area_feeds_go_to_each_thread_with_their_own_centre(con):
+    _ingest(con, 3)
+    reg = feeds.areas.render([feeds.areas.Area(T1, 3, 3, 2, U1), feeds.areas.Area(T2, -60, -60, 5)])
+    cfg = _area_cfg(mention="@member")
+    rec = AreaRecorder(reg)
+    res = Runner(con, cfg, client=rec, now=_now("2026-10-03")).run()
+    assert rec.reads == 1                                        # una lectura por pasada
+    assert [r.feed for r in res][:2] == [f"zona#{T1}", f"zona#{T2}"]
+    # La aldea nueva (3|3) solo entra en la zona de T1; T2 está lejos y no recibe nada.
+    assert rec.threads == [T1] and "Nueva" in _texts(rec.sent)
+    assert rec.sent[0][1]["content"] == f"<@{U1}>" and rec.sent[0][1]["allowed_mentions"]["users"] == [U1]
+    states = {r[0] for r in con.execute("SELECT feed_id FROM feed_state")}
+    assert {f"zona#{T1}", f"zona#{T2}"} <= states
+    # Sin repetir en la pasada siguiente; una zona nueva empieza sin arrastrar el pasado.
+    rec2 = AreaRecorder(feeds.areas.render([feeds.areas.Area(T1, 3, 3, 2, U1),
+                                            feeds.areas.Area("5555555555555555555", 3, 3, 9)]))
+    Runner(con, cfg, client=rec2, now=_now("2026-10-03", 13)).run()
+    assert rec2.threads == ["5555555555555555555"]               # la zona nueva sí ve lo de hoy, una vez
+
+
+def test_unreadable_registry_holds_area_feeds_and_warns(con):
+    _ingest(con, 3)
+    cfg = _area_cfg()
+    rec = AreaRecorder(error="el mensaje de registro ya no existe")
+    res = Runner(con, cfg, client=rec, now=_now("2026-10-03")).run()
+    assert [r.feed for r in res] == ["salud"] and rec.reads == 1
+    assert "registro de zonas" in _texts(rec.sent) and "ya no existe" in _texts(rec.sent)
+    # Cuando el registro vuelve, la zona se pone al día.
+    rec2 = AreaRecorder(feeds.areas.render([feeds.areas.Area(T1, 3, 3, 2)]))
+    Runner(con, cfg, client=rec2, now=_now("2026-10-03", 13)).run()
+    assert rec2.threads == [T1]
+
+
+def test_client_reads_registry_and_names_a_deleted_thread():
+    hook = feeds.load(json.dumps({"server": S, "webhooks": {"f": H1},
+                                  "feeds": [{"event": "calendar", "webhook": "f"}]}), env={}).webhooks["f"]
+    seen = []
+    ok, _ = _client(lambda req: seen.append(req) or httpx.Response(200, json={"content": "x"}))
+    r, msg = ok.get_message(hook, "4444444444444444444")
+    assert r.ok and msg == {"content": "x"} and seen[0].url.path.endswith("/messages/4444444444444444444")
+    gone, _ = _client(lambda req: httpx.Response(404, json={"code": 10008}))
+    r, msg = gone.get_message(hook, "1")
+    assert not r.ok and msg is None and "registro" in r.error
+    from dataclasses import replace
+    thread_gone, _ = _client(lambda req: httpx.Response(404, json={"code": 10003}))
+    r = thread_gone.send(replace(hook, thread_id=T1), {})
+    assert not r.ok and "hilo" in r.error

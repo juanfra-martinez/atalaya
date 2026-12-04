@@ -172,6 +172,14 @@ class Result:
     status: int | None = None
 
 
+def _code(r: httpx.Response) -> int | None:
+    """Código de error de Discord (10003: canal o hilo desconocido, 10008: mensaje, 10015: webhook)."""
+    try:
+        return int(r.json().get("code"))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 class Client:
     """Cliente de webhooks de Discord. Nunca escribe la URL (con el token) en el log."""
 
@@ -184,6 +192,32 @@ class Client:
 
     def close(self) -> None:
         self.http.close()
+
+    def get_message(self, hook: Webhook, message_id: str) -> tuple[Result, dict | None]:
+        """Lee un mensaje que mandó este mismo webhook (el registro de zonas)."""
+        url = f"{hook.url}/messages/{message_id}" + (f"?thread_id={hook.thread_id}" if hook.thread_id else "")
+        last = "?"
+        for attempt in range(self.attempts):
+            try:
+                r = self.http.get(url)
+            except httpx.HTTPError as e:
+                last = f"error de red ({type(e).__name__})"
+                self.sleep(min(2 ** attempt, 20))
+                continue
+            if r.status_code < 300:
+                try:
+                    return Result(True, status=r.status_code), r.json()
+                except ValueError:
+                    return Result(False, error="Discord devolvió algo que no es JSON", status=r.status_code), None
+            if r.status_code == 429 or r.status_code >= 500:
+                last = f"Discord respondió {r.status_code}"
+                self.sleep(min(2 ** attempt, 20))
+                continue
+            if r.status_code == 404:
+                what = "el mensaje de registro ya no existe" if _code(r) == 10008 else "el webhook ya no existe"
+                return Result(False, error=what, status=404), None
+            return Result(False, error=f"Discord respondió {r.status_code}", status=r.status_code), None
+        return Result(False, retry=True, error=last), None
 
     def send(self, hook: Webhook, payload: dict) -> Result:
         url = hook.url + "?wait=true" + (f"&thread_id={hook.thread_id}" if hook.thread_id else "")
@@ -216,6 +250,8 @@ class Client:
                 self.sleep(min(2 ** attempt, 20))
                 continue
             if r.status_code == 404:
+                if hook.thread_id and _code(r) == 10003:
+                    return Result(False, error=f"el hilo {hook.thread_id} ya no existe (¿se borró?)", status=404)
                 return Result(False, error="el webhook ya no existe (¿se borró o se cambió de canal?)", status=404)
             if r.status_code in (401, 403):
                 return Result(False, error="Discord no acepta el token del webhook", status=r.status_code)
