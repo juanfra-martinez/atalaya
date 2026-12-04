@@ -102,6 +102,27 @@ CREATE TABLE IF NOT EXISTS alert_log (
     rule_id INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
     day TEXT, message TEXT, ok INTEGER, sent_at TEXT DEFAULT (datetime('now'))
 );
+
+-- Canales de avisos de Discord (atalaya.feeds). La configuración, con las URL de los webhooks,
+-- llega por ATALAYA_DISCORD_FEEDS y nunca se guarda: la base se publica.
+CREATE TABLE IF NOT EXISTS feed_state (
+    feed_id    TEXT NOT NULL,
+    server_id  TEXT NOT NULL,
+    last_day   TEXT,              -- última instantánea ya avisada
+    last_run   TEXT,
+    last_ok    TEXT,
+    last_error TEXT,
+    sent       INTEGER DEFAULT 0, -- mensajes entregados
+    PRIMARY KEY (feed_id, server_id)
+) WITHOUT ROWID;
+-- Qué se ha avisado ya (evita repetir y permite detectar, p. ej., inactivos que vuelven a crecer)
+CREATE TABLE IF NOT EXISTS feed_sent (
+    feed_id TEXT NOT NULL,
+    key     TEXT NOT NULL,
+    day     TEXT,
+    sent_at TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (feed_id, key)
+) WITHOUT ROWID;
 """
 
 
