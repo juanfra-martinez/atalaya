@@ -113,4 +113,7 @@ def fingerprint(con: sqlite3.Connection) -> str:
         h.update(repr(tuple(row)).encode())
     for row in con.execute("SELECT id, last_fired FROM alert_rules ORDER BY id"):
         h.update(repr(tuple(row)).encode())
+    # Lo que han avisado los canales de Discord: si cambia, hay que guardar la base para no repetirlo.
+    for row in con.execute("SELECT feed_id, server_id, last_day, sent FROM feed_state ORDER BY feed_id, server_id"):
+        h.update(repr(tuple(row)).encode())
     return h.hexdigest()

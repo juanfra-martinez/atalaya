@@ -41,6 +41,10 @@ jobs:
       ATALAYA_ENDED_RETENTION_DAYS: "14"      # mundos terminados
       ATALAYA_USER_AGENT: "AtalayaBot/1.0 (+https://github.com/${{ github.repository }}; public map.sql, 1 download/day)"
       ATALAYA_ALERT_RULES: ${{ secrets.ATALAYA_ALERT_RULES }}
+      # Canales de avisos de Discord (README → "Avisos en Discord"): JSON con webhooks y avisos. Secreto.
+      ATALAYA_DISCORD_FEEDS: ${{ secrets.ATALAYA_DISCORD_FEEDS }}
+      ATALAYA_DEFAULT_SERVER: ${{ vars.ATALAYA_DEFAULT_SERVER }}   # mundo de los avisos que no digan "server"
+      ATALAYA_SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
       ATALAYA_EXTRA_SERVERS: ${{ vars.ATALAYA_EXTRA_SERVERS }}
       ATALAYA_IGNORE_SERVERS: ${{ vars.ATALAYA_IGNORE_SERVERS }}
     steps:
@@ -80,6 +84,13 @@ jobs:
         working-directory: backend
         run: python -m atalaya.cli collect
 
+      - name: Avisos de Discord
+        # Va antes de la huella: lo que se avisa queda en la base y hay que guardarla para no repetirlo.
+        if: env.ATALAYA_DISCORD_FEEDS != ''
+        continue-on-error: true   # un fallo de Discord no debe impedir guardar ni publicar
+        working-directory: backend
+        run: python -m atalaya.cli feeds run
+
       - name: ¿Hay cambios?
         id: changed
         working-directory: backend
@@ -118,7 +129,6 @@ jobs:
           ATALAYA_AUTH_PROVIDERS: ${{ vars.ATALAYA_AUTH_PROVIDERS }}
           ATALAYA_SUPABASE_REGION: ${{ vars.ATALAYA_SUPABASE_REGION }}
           ATALAYA_PRIVACY_CONTACT: ${{ vars.ATALAYA_PRIVACY_CONTACT }}
-          ATALAYA_DEFAULT_SERVER: ${{ vars.ATALAYA_DEFAULT_SERVER }}   # mundo que se abre la primera vez
         run: |
           (cd backend && python -m atalaya.cli export-static ../_site/data)
           python web/build.py --static data --out _site/index.html

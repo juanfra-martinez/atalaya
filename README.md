@@ -18,6 +18,7 @@ Atalaya es una alternativa a travcotools centrada en los datos públicos del jue
 | **Herramientas** | Calculadora de viaje, planificador de llegada (“¿cuándo envío para llegar a las 18:00?”) y **analizador de ataques entrantes**: con las coordenadas del atacante y el “llega en” del juego dice qué unidad es la más lenta posible (atraco rápido, arietes o catapultas, o cacique y riesgo de conquista). Si añades varios ataques a la lista, los compara y marca **indicios de fake**: aldea de origen pequeña, jugador repartido entre muchos objetivos, trenes o varias aldeas sobre un mismo objetivo. Se puede **pegar el resumen de la plaza de reuniones** para añadir todos los ataques de una vez. **Calculadora de ejército** con los datos del manual del juego: ataque de infantería y caballería, defensas, coste, consumo, carga, tiempo de formación, cuántas unidades salen con tus recursos (con o sin cambio de mercado) y comparador de unidades por cada 1000 recursos. Incluye una **calculadora de puntos de cultura**: con lo que tienes, lo que necesitas y tu producción diaria dice qué día podrás tener la siguiente aldea. |
 | **Operaciones** | Planificador de oleadas con **llegada común**: una fila por envío (quién, origen, objetivo, unidad más lenta, plaza de torneos, real o fake y desfase en segundos para trenes) y Atalaya calcula la hora de salida de cada una, con cuenta atrás. Se comparte por **enlace** (el plan va tras la `#`, no pasa por ningún servidor), Discord o BBCode, en hora local o UTC. Quien abre un enlace ve el plan sin perder el suyo. |
 | **Enlaces al juego** | Cada aldea, jugador y alianza se abre en Travian: la casilla (con “Agregar a la lista de vacas”), el formulario de enviar tropas con x\|y rellenos (lo confirma siempre el jugador) y los perfiles. |
+| **Avisos en Discord** | Uno o varios canales reciben por **webhook** lo que pasa en el mundo, cada día: **nuevos inactivos** cerca de ti (y los que vuelven a crecer), conquistas y destrucciones, colonos que llegan, cambios de alianza, jugadores vigilados, el **resumen diario de tu alianza** (pérdidas, altas y bajas, miembros que se paran), el **resumen del mundo** y recordatorios de **artefactos y planos**. Sin repetir, poniéndose al día si algo falla y sin guardar nunca las URL. |
 | **Vigilancia y alertas** | Lista de seguimiento y alertas por **webhook de Discord**: un jugador se para, conquistas o fundaciones en una zona, cambios de alianza, pérdidas de una alianza. |
 | **Experiencia** | Español e inglés, tema claro y oscuro, paleta de comandos (`Ctrl K` o `/`), diseño adaptado a móvil y una interfaz rápida porque filtra en el navegador. |
 
@@ -49,12 +50,75 @@ Al subir código a `main` también se vuelve a publicar. Si una pasada no encuen
 
 Limitaciones frente al servidor:
 - Los datos se actualizan como mucho cada hora (los mundos regeneran `map.sql` una vez al día). El cron de GitHub puede retrasarse unos minutos.
-- No hay API: los **avisos de Discord** no se crean desde la web. Se configuran en el secreto `ATALAYA_ALERT_RULES` del repositorio (*Settings → Secrets and variables → Actions*), con una lista JSON de `{server_id, kind, params, webhook_url, label}`. La página *Vigilancia* tiene un botón para copiar en ese formato las alertas creadas en tu navegador. En la base publicada solo queda una huella del webhook, nunca la URL.
+- No hay API: los **avisos de Discord** no se crean desde la web. Los canales de avisos se configuran en el secreto `ATALAYA_DISCORD_FEEDS` (apartado *Avisos en Discord*). Las alertas sueltas antiguas, en el secreto `ATALAYA_ALERT_RULES` del repositorio (*Settings → Secrets and variables → Actions*), con una lista JSON de `{server_id, kind, params, webhook_url, label}`. La página *Vigilancia* tiene un botón para copiar en ese formato las alertas creadas en tu navegador. En la base publicada solo queda una huella del webhook, nunca la URL.
 - Los mundos de `ATALAYA_EXTRA_SERVERS` y `ATALAYA_IGNORE_SERVERS` se definen como *variables* del repositorio.
 - El mundo que se abre la primera vez se fija con la variable `ATALAYA_DEFAULT_SERVER` (por ejemplo `ts7.x1.international.travian.com`). Sin ella se abre el que tiene más jugadores. Después, cada navegador recuerda el último mundo elegido, y si el jugador tiene marcada su aldea en un mundo se abre ese (también en otro dispositivo con la misma cuenta).
 - El repositorio tiene que ser público para tener GitHub Pages y minutos de Actions ilimitados con el plan gratuito. La base de la release es pública, igual que los `map.sql` de los que sale.
 
 Lo que el usuario guarda (aldea, vigilados, listas de vacas, terreno, operaciones) vive en su navegador, igual que con el servidor, salvo que inicie sesión (siguiente apartado).
+
+### Avisos en Discord (canales por webhook)
+
+Atalaya puede mandar a uno o varios canales de tu servidor de Discord lo que pasa en un mundo, cada día en cuanto se descarga su `map.sql` (en la versión publicada, en la pasada horaria siguiente). No hace falta ningún bot: cada canal recibe por un **webhook** (*Ajustes del canal → Integraciones → Webhooks → Nuevo webhook → Copiar URL*).
+
+| `event` | Qué avisa | Parámetros (todos opcionales salvo los marcados) |
+|---|---|---|
+| `inactive` | **Nuevos inactivos**: jugadores que acaban de cumplir `days` días sin crecer, con población, aldeas, confianza, la aldea más cercana y la distancia. Avisa también de los que **vuelven a crecer** (para quitarlos de las listas de vacas). | `days` 3 · `radius` · `min_pop` 0 · `max_pop` · `max_villages` · `min_confidence` 60 · `alliances` · `exclude_alliances` `["@own","@allies"]` · `no_alliance` false · `reactivated` true · `mode` `new` (solo los nuevos) o `daily` (la lista entera cada día, con 🆕) · `sort` `distance`/`pop`/`days` |
+| `conquest` | **Conquistas y destrucciones** con atacante, defensor, población y distancia. Las pérdidas de tu alianza van primero y en rojo. Las cuentas borradas y las aldeas que se quedan los Natares (en International 7 son decenas al día) se omiten, salvo que sean tuyas. | `radius` · `alliances` · `side` `any`/`attacker`/`defender` · `min_pop` · `destroyed` true · `deleted` false · `natars` false |
+| `settlement` | **Nuevas aldeas** (colonos que llegan a tu zona). | `radius` · `alliances` · `exclude_alliances` |
+| `alliance_moves` | **Cambios de alianza**: entradas, salidas y cambios. | `radius` · `alliances` · `min_pop` · `kinds` `["join","leave","switch"]` |
+| `player_watch` | **Jugadores vigilados**: conquista, pierde, funda, cambia de alianza o de nombre, se para o vuelve a crecer, borra la cuenta. | **`players`** (nombres o ids) · `inactive_days` 2 · `quiet` true (false: una línea diaria por jugador aunque no pase nada) |
+| `alliance_report` | **Resumen diario de una alianza**: población, miembros, aldeas y puesto con su variación; aldeas ganadas, fundadas y perdidas; altas y bajas; **miembros que se han parado**; los que más crecen. | `alliances` `["@own"]` · `inactive_days` 3 · `top` 3 |
+| `world_digest` | **Resumen del mundo**: día de partida, totales, conquistas del día, los que más crecen y conquistan, clasificación de alianzas con subidas y bajadas, y frentes (qué alianzas se quitan aldeas entre sí). | `top` 5 · `alliances_top` 10 |
+| `calendar` | **Recordatorios de artefactos y planos de construcción** (fechas de `/api/v1/info`), con la hora en la zona horaria de cada miembro. | `remind_days` `[7,3,1]` · `release` true · `items` `["artefacts","plans"]` |
+| `health` | **Avisos técnicos**: el `map.sql` lleva horas sin actualizarse, un webhook ya no existe, o la configuración menciona alianzas o jugadores que no existen. | `stale_hours` 30 |
+
+`radius` y `alliances` se suman: entra lo que está cerca **o** afecta a esas alianzas; sin ninguno de los dos, todo el mundo. Las alianzas se escriben por etiqueta (`"VIP"`), por id o por grupo (`"@own"`, `"@allies"`, `"@enemies"` o cualquier grupo que definas). Todos los avisos admiten además `id`, `title`, `lang` (`es`/`en`), `mention` (`"<@&id_del_rol>"`, el id del rol, `@here`), `center`, `server`, `max_items` y `enabled`.
+
+**Configuración.** Un JSON en el secreto `ATALAYA_DISCORD_FEEDS` del repositorio (*Settings → Secrets and variables → Actions → Secrets*). Por ejemplo:
+
+```json
+{
+  "server": "ts7.x1.international.travian.com",
+  "home": "52|32",
+  "lang": "es",
+  "alliances": {"own": ["VIP"], "allies": [], "enemies": []},
+  "webhooks": {
+    "inactivos": "https://discord.com/api/webhooks/…",
+    "conquistas": "https://discord.com/api/webhooks/…",
+    "mando": "https://discord.com/api/webhooks/…"
+  },
+  "feeds": [
+    {"id": "inactivos", "event": "inactive", "webhook": "inactivos", "days": 3, "radius": 30, "min_pop": 50},
+    {"id": "conquistas", "event": "conquest", "webhook": "conquistas", "alliances": ["@own", "@enemies"], "radius": 25},
+    {"id": "perdidas", "event": "conquest", "webhook": "conquistas", "alliances": ["@own"], "side": "defender",
+     "title": "🚨 Nos quitan aldeas", "mention": "<@&123456789012345678>"},
+    {"id": "alianza", "event": "alliance_report", "webhook": "mando"},
+    {"id": "salud", "event": "health", "webhook": "mando"}
+  ]
+}
+```
+
+Sin `server` se usa la variable `ATALAYA_DEFAULT_SERVER`. Varios avisos pueden ir al mismo canal y un aviso puede repetirse con filtros distintos (cada uno con su `id`). Para un foro de Discord, el webhook admite `{"url": "…", "thread_id": "…"}`. El secreto no se puede leer después de guardarlo: guarda tu copia del JSON en un sitio seguro (las URL de los webhooks permiten escribir en tus canales).
+
+**Antes de guardarlo**, con la base de la release `state` descomprimida:
+
+```bash
+cd backend
+python -m atalaya.cli --db atalaya.db feeds check   --file feeds.json   # valida y explica cada problema
+python -m atalaya.cli --db atalaya.db feeds preview --file feeds.json   # lo que se mandaría hoy, en texto
+python -m atalaya.cli feeds test --file feeds.json                      # mensaje de prueba en cada canal
+python -m atalaya.cli --db atalaya.db feeds preview --file feeds.json --send   # mandarlo de verdad (no cuenta como avisado)
+```
+
+**Cómo se comporta.**
+- **Nunca repite**: cada cosa avisada deja una clave en la base (`feed_sent`), y cada aviso recuerda la última instantánea que avisó (`feed_state`). Un aviso nuevo empieza por la instantánea más reciente: no inunda el canal con el pasado.
+- **Se pone al día**: si una pasada falla o Discord no responde, la siguiente manda lo pendiente en orden (hasta 3 instantáneas).
+- **Respeta los límites de Discord**: trocea los mensajes (10 embeds, 6000 caracteres), espera lo que pide Discord ante un 429 y reintenta los fallos de red y 5xx. Un webhook borrado no bloquea a los demás: queda en `feeds status`, como aviso en la página de la ejecución de Actions y en el canal de `health`.
+- **Sin menciones accidentales**: solo se menciona lo que pongas en `mention`; los nombres del juego se escapan para que no puedan inyectar formato ni `@everyone`.
+- **Seguro**: las URL de los webhooks solo están en el secreto; la base publicada no las contiene.
+
+Las reglas antiguas de `ATALAYA_ALERT_RULES` siguen funcionando.
 
 ### Cuentas y sincronización (opcional, con Supabase)
 
@@ -205,6 +269,8 @@ Todo se calcula en el navegador con lo que el jugador pega o escribe; Atalaya no
 | `ATALAYA_DAY_RETENTION_DAYS` | `0` (siempre) | Instantáneas de agregados por jugador y alianza y de eventos que conserva `prune` |
 | `ATALAYA_ENDED_RETENTION_DAYS` | `0` (siempre) | Días que `prune` guarda un mundo terminado antes de borrarlo |
 | `ATALAYA_ALERT_RULES` | — | Reglas de alerta en JSON, para la versión sin servidor (ver arriba) |
+| `ATALAYA_DISCORD_FEEDS` | — | Canales de avisos de Discord en JSON (apartado *Avisos en Discord*) |
+| `ATALAYA_SITE_URL` | — | Dirección de la web, para los enlaces de los avisos (el workflow la pone sola) |
 | `ATALAYA_HISTORY_DAYS` | `21` | Historial que se envía al navegador |
 | `ATALAYA_CORS_ORIGINS` | `*` | Si sirves la web desde otro dominio |
 
@@ -259,6 +325,7 @@ Ya apuntados antes:
 
 ```
 backend/atalaya/   config · mapsql · discovery · collector · ingest · analytics · geo · alerts · api · cli · synthetic · publish
+backend/atalaya/feeds/  avisos de Discord: config (validación) · world (datos de un día) · detectors · discord (formato y envío) · engine · texts
 backend/tests/     pytest
 web/src/           styles.css · i18n.js · core.js · gamedata.js · worlds.js · intel.js · terrain.js · ops.js · farmbuild.js · ui.js · charts.js · map.js · views-main.js · views-servers.js · views-more.js · views-intel.js · views-plan.js · views-ops.js · sync.js · app.js
 web/tests/         node --test (intel.js con datos reales de Asia 9; tropas, terreno, mapa y lista de vacas del juego con datos de International 7; estadísticas de worlds.js; fusión y sincronización de sync.js)
